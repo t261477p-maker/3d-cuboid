@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>直方体ABCDEFGH｜3D操作教材</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#17202a;background:#f4f6f8}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}
+#app{height:100dvh;display:flex;flex-direction:column}
+header{padding:10px 14px;background:#fff;border-bottom:1px solid #d8dee5;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:17px;margin:0;font-weight:700}#status{font-size:13px;color:#536273}
+#stage{position:relative;flex:1;min-height:0;touch-action:none}canvas{display:block;width:100%;height:100%;touch-action:none}
+#panel{position:absolute;left:12px;right:12px;top:12px;display:flex;flex-direction:row;align-items:center;gap:8px;pointer-events:none}
+.group{background:rgba(255,255,255,.96);border:1px solid #d9e0e7;border-radius:12px;padding:8px 10px;box-shadow:0 2px 10px #17202a12;pointer-events:auto}
+#panel .group:first-child{display:flex;align-items:center;gap:12px;flex:0 1 auto}
+#panel .small{white-space:nowrap}
+#help{position:static;max-width:none;flex:1 1 auto;padding:10px 14px}
+#panel button{white-space:nowrap}
+#panel .row{flex-wrap:nowrap}
+
+button{border:1px solid #b9c4cf;background:#fff;border-radius:8px;padding:9px 12px;font-size:13px;color:#17202a;cursor:pointer}
+button:active{background:#e9eef4}button.primary{background:#17202a;color:#fff;border-color:#17202a}
+.row{display:flex;gap:6px;flex-wrap:wrap}.small{font-size:12px;color:#536273;line-height:1.5}
+#help{position:absolute;right:12px;top:12px;max-width:220px}
+#legend{position:absolute;right:12px;bottom:12px;background:#fffe;border:1px solid #d9e0e7;border-radius:10px;padding:8px 10px;font-size:12px;line-height:1.8}
+.swatch{display:inline-block;width:22px;height:5px;vertical-align:middle;margin-right:6px;background:#171717}
+.red{background:#e32636}.blue{background:#1674d1}
+@media(max-width:760px){
+ header{padding:8px 10px}h1{font-size:15px}#status{width:100%}
+ #panel{left:8px;right:8px;top:8px;align-items:stretch;flex-direction:column;gap:6px}
+ #panel .group:first-child{justify-content:space-between;flex-wrap:wrap}
+ #panel .small{white-space:normal}
+ #help{max-width:none;flex:0 0 auto;padding:7px 10px}
+ #legend{right:8px;bottom:8px;left:auto}
+}
+@media(max-width:430px){
+ #panel .group:first-child{gap:6px}
+ #panel button{padding:7px 8px;font-size:12px}
+ #panel .small{font-size:11px}
+ #help{font-size:11px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+<header><h1>直方体 ABCDEFGH</h1><span id="status">辺をタッチすると赤色に、頂点を2つ選ぶと線分を追加できます。</span></header>
+<div id="stage">
+  <div id="panel"><div class="group">
+    <div class="row"><button id="reset" class="primary">視点をリセット</button><button id="clear">追加線分をクリア</button></div>
+    <div class="small">ドラッグ：回転 ／ ピンチ・ホイール：拡大縮小</div>
+  </div>
+  <div id="help" class="group small">線分を追加：頂点を2つ順番にタッチ　｜　辺を選択：辺をタッチ</div></div>
+  <div id="legend">
+    <div><span class="swatch"></span>直方体の辺</div>
+    <div><span class="swatch red"></span>選択した辺</div>
+    <div><span class="swatch blue"></span>追加した線分</div>
+  </div>
+</div></div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const stage=document.getElementById('stage');
+const scene=new THREE.Scene();scene.background=new THREE.Color(0xf4f6f8);
+const camera=new THREE.PerspectiveCamera(40,1,.1,100);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));stage.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true;controls.dampingFactor=.075;controls.target.set(0,0,0);controls.minDistance=4;controls.maxDistance=30;
+scene.add(new THREE.AmbientLight(0xffffff,1.5));
+const light=new THREE.DirectionalLight(0xffffff,.7);light.position.set(7,10,8);scene.add(light);
+const root=new THREE.Group();scene.add(root);
+const names=['A','B','C','D','E','F','G','H'];
+// 図の向きに合わせる：上面ABCD、下面EFGH。対応する縦の辺はAE・BF・CG・DH。
+const edges=[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+const raycaster=new THREE.Raycaster();raycaster.params.Line.threshold=.17;
+const pointer=new THREE.Vector2();
+let pts=[],edgeMeshes=[],vertexMeshes=[],extraLines=[],selected=null,first=null;
+const radius=.035;
+function clearRoot(){while(root.children.length){const o=root.children.pop();o.geometry?.dispose();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose();}}
+function makeCylinder(a,b,color,rad=.035){
+ const dir=new THREE.Vector3().subVectors(b,a),len=dir.length();
+ const mesh=new THREE.Mesh(new THREE.CylinderGeometry(rad,rad,len,10),new THREE.MeshBasicMaterial({color,depthTest:false}));
+ mesh.position.copy(a).add(b).multiplyScalar(.5);mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize());mesh.renderOrder=6;return mesh;
+}
+function labelSprite(text,pos){
+ const c=document.createElement('canvas');c.width=128;c.height=128;const ctx=c.getContext('2d');
+ ctx.clearRect(0,0,128,128);ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(64,64,44,0,Math.PI*2);ctx.fill();
+ ctx.strokeStyle='#202020';ctx.lineWidth=4;ctx.stroke();ctx.fillStyle='#111';ctx.font='bold 58px Georgia';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,64,66);
+ const tex=new THREE.CanvasTexture(c);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false}));
+ s.scale.set(.48,.48,1);s.position.copy(pos);s.renderOrder=12;
+ // ラベルは図の頂点位置から少し外側へ
+ const offset={A:[-.13,.27,0],B:[-.25,.12,0],C:[.22,.12,0],D:[.18,.27,0],E:[-.22,-.18,0],F:[-.25,-.2,0],G:[.22,-.2,0],H:[.22,-.15,0]}[text];
+ s.position.add(new THREE.Vector3(...offset));s.userData.vertexIndex=names.indexOf(text);return s;
+}
+function build(){
+ clearRoot();pts=[];
+ const x=2,y=1,z=1.5;
+ // A-B-C-D が一方の面、E-F-G-H が反対側の面。
+ pts=[
+  new THREE.Vector3(-x, y, z),   // A 左奥上
+  new THREE.Vector3(-x,-y, z),   // B 左手前上
+  new THREE.Vector3( x,-y, z),   // C 右手前上
+  new THREE.Vector3( x, y, z),   // D 右奥上
+  new THREE.Vector3(-x, y,-z),   // E 左奥下
+  new THREE.Vector3(-x,-y,-z),   // F 左手前下
+  new THREE.Vector3( x,-y,-z),   // G 右手前下
+  new THREE.Vector3( x, y,-z)    // H 右奥下
+ ];
+ // 面はごく薄く透明。奥側の辺も常に見える。
+ const faces=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];
+ for(const f of faces){
+  const arr=[];for(let i=1;i<f.length-1;i++)arr.push(...pts[f[0]].toArray(),...pts[f[i]].toArray(),...pts[f[i+1]].toArray());
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(arr,3));geo.computeVertexNormals();
+  root.add(new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0xa9c2d8,transparent:true,opacity:.035,side:THREE.DoubleSide,depthWrite:false})));
+ }
+ edgeMeshes=[];
+ edges.forEach((pair,i)=>{const m=makeCylinder(pts[pair[0]],pts[pair[1]],0x171717,.035);m.userData.edgeIndex=i;root.add(m);edgeMeshes.push(m);});
+ vertexMeshes=[];
+ pts.forEach((p,i)=>{
+  const dot=new THREE.Mesh(new THREE.SphereGeometry(.075,16,12),new THREE.MeshBasicMaterial({color:0x111111,depthTest:false}));
+  dot.position.copy(p);dot.renderOrder=10;dot.userData.vertexIndex=i;root.add(dot);vertexMeshes.push(dot);
+  root.add(labelSprite(names[i],p));
+ });
+ extraLines=[];selected=null;first=null;status();
+}
+function status(t){document.getElementById('status').textContent=t||(first===null?'辺をタッチすると赤色に、頂点を2つ選ぶと線分を追加できます。':names[first]+' を選択中。次の頂点をタッチしてください。');}
+function selectEdge(m){
+ if(selected){selected.material.color.set(0x171717);selected.scale.set(1,1,1);}
+ selected=m;
+ if(m){m.material.color.set(0xe32636);m.scale.set(1.8,1.8,1.8);status('選択した辺を赤色で表示しています。');}
+}
+function addLine(a,b){
+ if(a===b){status('異なる頂点を選んでください。');return;}
+ const m=makeCylinder(pts[a],pts[b],0x1674d1,.025);m.userData.extra=true;root.add(m);extraLines.push(m);
+ status(names[a]+names[b]+' の線分を追加しました。');
+}
+function pick(e){
+ const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height*2-1));
+ raycaster.setFromCamera(pointer,camera);
+ const vh=raycaster.intersectObjects(vertexMeshes,false);
+ if(vh.length){const i=vh[0].object.userData.vertexIndex;if(first===null){first=i;status(names[i]+' を選択中。次の頂点をタッチしてください。');}else{addLine(first,i);first=null;}return;}
+ const eh=raycaster.intersectObjects(edgeMeshes,false);if(eh.length){selectEdge(eh[0].object);}
+}
+let down=null;
+renderer.domElement.addEventListener('pointerdown',e=>down={x:e.clientX,y:e.clientY});
+renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const d=Math.hypot(e.clientX-down.x,e.clientY-down.y);down=null;if(d<6)pick(e);});
+document.getElementById('reset').addEventListener('click',()=>{
+ // 画像に近い初期視点：手前左面と右奥面が見える角度
+ camera.position.set(8,-10,7.2);camera.up.set(0,0,1);controls.target.set(0,0,0);controls.update();selectEdge(null);first=null;status('初期の視点に戻しました。');
+});
+document.getElementById('clear').addEventListener('click',()=>{
+ extraLines.forEach(m=>{root.remove(m);m.geometry.dispose();m.material.dispose();});extraLines=[];first=null;selectEdge(null);status('追加した線分をすべて消しました。');
+});
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);}
+new ResizeObserver(resize).observe(stage);resize();build();
+camera.up.set(0,0,1);camera.position.set(8,-10,7.2);controls.update();
+function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);}animate();
+</script>
+</body></html>
